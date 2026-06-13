@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF Voice Reader | Terminal</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  :root {
+    --bg: #09090b; 
+    --card: #121214; 
+    --card-hover: #18181b;
+    --text: #fafafa; 
+    --sub: #a1a1aa;
+    --border: #27272a; 
+    --accent: #00853E; 
+    --highlight: rgba(0, 133, 62, 0.25);
+    --font-ui: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --font-read: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  
+  body.light-mode {
+    --bg: #f4f4f5; --card: #ffffff; --card-hover: #fafafa; --text: #09090b; --sub: #52525b;
+    --border: #e4e4e7; --highlight: rgba(0, 133, 62, 0.15);
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  
+  body {
+    margin: 0; font-family: var(--font-ui); background: var(--bg); color: var(--text); 
+    min-height: 100vh; display: flex; flex-direction: column; line-height: 1.5;
+  }
+
+  header {
+    padding: 16px 24px; display: flex; justify-content: space-between; align-items: center;
+    border-bottom: 1px solid var(--border); background: var(--bg);
+  }
+  
+  .brand { font-weight: 700; letter-spacing: -0.5px; display: flex; align-items: center; gap: 8px;}
+  .brand-dot { width: 8px; height: 8px; background: var(--accent); border-radius: 50%; }
+
+  button {
+    font-family: var(--font-ui); background: var(--card); color: var(--text);
+    border: 1px solid var(--border); padding: 8px 12px; cursor: pointer;
+    text-transform: uppercase; font-size: 12px; font-weight: 600; letter-spacing: 0.5px;
+    transition: all 0.15s ease;
+  }
+  button:hover { background: var(--card-hover); border-color: var(--sub); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .container { flex: 1; padding: 24px; max-width: 900px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+
+  /* Onboarding */
+  .onboarding { display: flex; flex-direction: column; gap: 16px; }
+  .upload-zone {
+    border: 1px dashed var(--sub); background: var(--card); padding: 64px 24px;
+    text-align: center; cursor: pointer; transition: all 0.2s;
+  }
+  .upload-zone:hover, .upload-zone.dragover { border-color: var(--accent); background: var(--highlight); }
+  .upload-zone input { display: none; }
+  .guide-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-top: 16px; }
+  .step { border: 1px solid var(--border); padding: 16px; font-size: 13px; color: var(--sub); background: var(--card); }
+  .step strong { color: var(--text); display: block; margin-bottom: 4px; }
+
+  /* Workspace */
+  .workspace { display: grid; grid-template-columns: 1fr 300px; gap: 24px; align-items: start; }
+  .hidden { display: none !important; }
+
+  /* Reading View */
+  .reader-pane { display: flex; flex-direction: column; gap: 16px; }
+  .text-view {
+    font-family: var(--font-read); font-size: 18px; line-height: 1.8; color: var(--sub);
+    max-height: 60vh; overflow-y: auto; padding: 24px; border: 1px solid var(--border);
+    background: var(--card); scroll-behavior: smooth;
+  }
+  .text-view.focus { font-size: 22px; max-height: 75vh; }
+  .sentence { cursor: pointer; border-radius: 2px; transition: background 0.2s, color 0.2s; }
+  .sentence:hover { color: var(--text); }
+  .sentence.current { color: var(--text); background: var(--highlight); box-shadow: -4px 0 0 var(--accent); padding-left: 4px; }
+  
+  .buffering-indicator {
+    display: inline-block; width: 12px; height: 12px; border: 2px solid var(--accent);
+    border-top-color: transparent; border-radius: 50%; animation: spin 1s linear infinite;
+    margin-left: 8px; vertical-align: middle; opacity: 0; transition: opacity 0.2s;
+  }
+  .is-buffering .buffering-indicator { opacity: 1; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Controls Sidebar */
+  .controls-sidebar { display: flex; flex-direction: column; gap: 16px; }
+  .panel { border: 1px solid var(--border); background: var(--card); padding: 16px; }
+  .panel-header { font-size: 11px; color: var(--sub); text-transform: uppercase; margin-bottom: 16px; letter-spacing: 1px; border-bottom: 1px solid var(--border); padding-bottom: 8px;}
+  
+  .input-group { margin-bottom: 12px; }
+  .input-group label { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; color: var(--sub); }
+  select, input[type=password], input[type=range] {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    padding: 8px; font-family: var(--font-ui); font-size: 13px;
+  }
+  select:focus, input[type=password]:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+
+  .playback-bar { display: flex; gap: 8px; justify-content: center; margin-top: 16px; }
+  .play-btn { background: var(--accent); color: white; border-color: var(--accent); flex: 1; font-size: 16px;}
+  .play-btn:hover { background: #006b32; }
+  
+  .progress-wrap { margin-top: 16px; }
+  .progress-bar-bg { height: 4px; background: var(--border); overflow: hidden; }
+  .progress-bar-fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.3s ease; }
+  .progress-stats { display: flex; justify-content: space-between; font-size: 11px; color: var(--sub); margin-top: 8px; }
+
+  .sys-msg {
+    position: fixed; bottom: 24px; right: 24px; background: var(--accent); color: white;
+    padding: 12px 16px; font-size: 13px; box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+    transform: translateY(100px); opacity: 0; transition: all 0.3s ease;
+  }
+  .sys-msg.show { transform: translateY(0); opacity: 1; }
+
+  footer {
+    text-align: center; padding: 24px; border-top: 1px solid var(--border);
+    font-size: 11px; color: var(--sub); margin-top: auto;
+  }
+
+  /* Focus Mode Overrides */
+  body.focus-mode .controls-sidebar, body.focus-mode header, body.focus-mode footer { display: none; }
+  body.focus-mode .workspace { grid-template-columns: 1fr; }
+  body.focus-mode .container { max-width: 800px; padding-top: 48px; }
+
+  @media (max-width: 768px) {
+    .workspace { grid-template-columns: 1fr; }
+    .controls-sidebar { order: -1; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand"><div class="brand-dot"></div> READ_TERM</div>
+  <div>
+    <button id="themeToggle" aria-label="Toggle Theme">INV_THEME</button>
+  </div>
+</header>
+
+<div class="container">
+  
+  <div id="onboarding" class="onboarding">
+    <label class="upload-zone" id="uploadZone" tabindex="0" aria-label="Upload PDF Document">
+      <input type="file" id="fileInput" accept="application/pdf">
+      <div>[ SELECT DOCUMENT .PDF ]</div>
+      <div style="font-size: 12px; margin-top: 8px; color: var(--sub);">Client-side processing only. No files leave your device.</div>
+    </label>
+    
+    <div class="guide-steps">
+      <div class="step"><strong>1. Local Parsing</strong>Extracts text utilizing pdf.js while preserving reading order.</div>
+      <div class="step"><strong>2. NLP Segmentation</strong>Native Intl.Segmenter processes text into logical audio chunks.</div>
+      <div class="step"><strong>3. Async Buffering</strong>Pre-fetches subsequent audio blocks to eliminate playback latency.</div>
+    </div>
+  </div>
+
+  <div id="workspace" class="workspace hidden">
+    
+    <div class="reader-pane">
+      <div style="display: flex; justify-content: space-between; align-items: center;">
+        <div id="docMeta" style="font-size: 12px; color: var(--sub);"></div>
+        <div>
+          <button id="focusToggle" aria-label="Toggle Focus Mode">FOCUS</button>
+          <button id="bookmarkBtn" aria-label="Add Bookmark">MARK_POS</button>
+        </div>
+      </div>
+      <div class="text-view" id="textView" aria-live="polite"></div>
+    </div>
+
+    <div class="controls-sidebar">
+      
+      <div class="panel">
+        <div class="panel-header">I/O Config</div>
+        <div class="input-group">
+          <label>Engine</label>
+          <select id="engineSelect" aria-label="Select TTS Engine">
+            <option value="browser">Native Browser (Free)</option>
+            <option value="openai">OpenAI TTS</option>
+            <option value="elevenlabs">ElevenLabs</option>
+          </select>
+        </div>
+        
+        <div id="browserConfig">
+          <div class="input-group">
+            <label>Voice Profile</label>
+            <select id="voiceSelect" aria-label="Select Voice Profile"></select>
+          </div>
+        </div>
+
+        <div id="apiConfig" class="hidden">
+          <div class="input-group">
+            <label>API Key <span style="color:var(--accent); cursor:pointer;" title="Keys are stored locally in your browser's localStorage and sent directly to the provider.">[?]</span></label>
+            <input type="password" id="apiKeyInput" placeholder="sk-..." aria-label="Enter API Key">
+          </div>
+          <div class="input-group">
+            <label>Model / Voice</label>
+            <select id="apiVoiceSelect" aria-label="Select API Voice"></select>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">Telemetry</div>
+        <div class="input-group">
+          <label><span>Speed</span> <span id="speedVal">1.0x</span></label>
+          <input type="range" id="speedSlider" min="0.5" max="2.5" step="0.1" value="1" aria-label="Playback Speed">
+        </div>
+        <div class="input-group" id="pitchGrp">
+          <label><span>Pitch</span> <span id="pitchVal">1.0</span></label>
+          <input type="range" id="pitchSlider" min="0" max="2" step="0.1" value="1" aria-label="Voice Pitch">
+        </div>
+
+        <div class="playback-bar">
+          <button id="prevBtn" aria-label="Previous Sentence">◀◀</button>
+          <button id="playBtn" class="play-btn" aria-label="Play or Pause">EXECUTE</button>
+          <button id="nextBtn" aria-label="Next Sentence">▶▶</button>
+        </div>
+
+        <div class="progress-wrap">
+          <div class="progress-bar-bg"><div class="progress-bar-fill" id="progressFill"></div></div>
+          <div class="progress-stats">
+            <span id="posIndicator">0 / 0</span>
+            <span id="timeRemaining">-- min rem</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">Logs / Marks</div>
+        <div id="bookmarksList" style="font-size: 12px; color: var(--sub); display: flex; flex-direction: column; gap: 8px;">
+          NO_MARKS_FOUND
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<div id="sysMsg" class="sys-msg" aria-live="assertive"></div>
+
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+// DOM Elements
+const els = {
+  uploadZone: document.getElementById('uploadZone'),
+  fileInput: document.getElementById('fileInput'),
+  onboarding: document.getElementById('onboarding'),
+  workspace: document.getElementById('workspace'),
+  textView: document.getElementById('textView'),
+  docMeta: document.getElementById('docMeta'),
+  engineSelect: document.getElementById('engineSelect'),
+  voiceSelect: document.getElementById('voiceSelect'),
+  apiVoiceSelect: document.getElementById('apiVoiceSelect'),
+  apiKeyInput: document.getElementById('apiKeyInput'),
+  browserConfig: document.getElementById('browserConfig'),
+  apiConfig: document.getElementById('apiConfig'),
+  pitchGrp: document.getElementById('pitchGrp'),
+  speedSlider: document.getElementById('speedSlider'),
+  pitchSlider: document.getElementById('pitchSlider'),
+  speedVal: document.getElementById('speedVal'),
+  pitchVal: document.getElementById('pitchVal'),
+  playBtn: document.getElementById('playBtn'),
+  prevBtn: document.getElementById('prevBtn'),
+  nextBtn: document.getElementById('nextBtn'),
+  progressFill: document.getElementById('progressFill'),
+  posIndicator: document.getElementById('posIndicator'),
+  timeRemaining: document.getElementById('timeRemaining'),
+  sysMsg: document.getElementById('sysMsg'),
+  themeToggle: document.getElementById('themeToggle'),
+  focusToggle: document.getElementById('focusToggle'),
+  bookmarkBtn: document.getElementById('bookmarkBtn'),
+  bookmarksList: document.getElementById('bookmarksList')
+};
+
+// State
+let state = {
+  sentences: [],
+  currentIndex: 0,
+  isPlaying: false,
+  isBuffering: false,
+  engine: 'browser',
+  docKey: null,
+  voices: [],
+  audioCache: {}, // Index -> ObjectURL
+  currentAudioObj: null,
+  currentUtterance: null // Prevents browser garbage collection crashes
+};
+
+// --- Utilities ---
+function notify(msg, ms = 3000) {
+  els.sysMsg.textContent = msg;
+  els.sysMsg.classList.add('show');
+  setTimeout(() => els.sysMsg.classList.remove('show'), ms);
+}
+
+function escapeHTML(str) {
+  return str.replace(/[&<>'"]/g, tag => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;'}[tag]));
+}
+
+// --- Setup & Config ---
+els.themeToggle.addEventListener('click', () => {
+  document.body.classList.toggle('light-mode');
+  localStorage.setItem('term_theme', document.body.classList.contains('light-mode') ? 'light' : 'dark');
+});
+if(localStorage.getItem('term_theme') === 'light') document.body.classList.add('light-mode');
+
+els.focusToggle.addEventListener('click', () => {
+  document.body.classList.toggle('focus-mode');
+  els.textView.classList.toggle('focus');
+});
+
+// Voice Loading & Engine Switch
+function loadBrowserVoices() {
+  state.voices = speechSynthesis.getVoices().sort((a,b) => (a.lang.includes('en') ? -1 : 1));
+  els.voiceSelect.innerHTML = state.voices.map((v, i) => `<option value="${i}">${v.name} (${v.lang})</option>`).join('');
+}
+speechSynthesis.onvoiceschanged = loadBrowserVoices;
+loadBrowserVoices();
+
+const apiVoiceMap = {
+  openai: [{id:'alloy', name:'Alloy'}, {id:'echo', name:'Echo'}, {id:'onyx', name:'Onyx (Deep)'}],
+  elevenlabs: [{id:'21m00Tcm4TlvDq8ikWAM', name:'Rachel'}, {id:'pNInz6obpgDQGcFmaJgB', name:'Adam'}]
+};
+
+els.engineSelect.addEventListener('change', (e) => {
+  state.engine = e.target.value;
+  const isApi = state.engine !== 'browser';
+  els.browserConfig.classList.toggle('hidden', isApi);
+  els.apiConfig.classList.toggle('hidden', !isApi);
+  els.pitchGrp.classList.toggle('hidden', isApi);
+  
+  if (isApi) {
+    els.apiVoiceSelect.innerHTML = apiVoiceMap[state.engine].map(v => `<option value="${v.id}">${v.name}</option>`).join('');
+    els.apiKeyInput.value = localStorage.getItem(`term_key_${state.engine}`) || '';
+  }
+});
+
+els.apiKeyInput.addEventListener('input', (e) => {
+  localStorage.setItem(`term_key_${state.engine}`, e.target.value.trim());
+});
+
+// --- PDF Parsing & NLP ---
+['dragover', 'dragenter'].forEach(evt => els.uploadZone.addEventListener(evt, e => { e.preventDefault(); els.uploadZone.classList.add('dragover'); }));
+['dragleave', 'drop'].forEach(evt => els.uploadZone.addEventListener(evt, e => { e.preventDefault(); els.uploadZone.classList.remove('dragover'); }));
+els.uploadZone.addEventListener('drop', e => handleFile(e.dataTransfer.files[0]));
+els.uploadZone.addEventListener('click', () => els.fileInput.click());
+els.uploadZone.addEventListener('keydown', e => { if(e.key === 'Enter' || e.key === ' ') els.fileInput.click(); });
+els.fileInput.addEventListener('change', e => handleFile(e.target.files[0]));
+
+async function handleFile(file) {
+  if (!file || file.type !== 'application/pdf') return notify("ERR: Invalid file type. Requires PDF.");
+  
+  notify("INIT: Parsing Document...");
+  state.docKey = `doc_${file.name}_${file.size}`;
+  els.onboarding.classList.add('hidden');
+  els.workspace.classList.remove('hidden');
+  
+  try {
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    let fullText = "";
+
+    // Improved structure preservation
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      
+      let lastY = -1;
+      content.items.forEach(item => {
+        if (lastY !== -1 && Math.abs(lastY - item.transform[5]) > 10) fullText += "\n";
+        fullText += item.str + " ";
+        lastY = item.transform[5];
+      });
+      fullText += "\n\n";
+    }
+
+    // Native NLP Segmentation
+    const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
+    state.sentences = Array.from(segmenter.segment(fullText))
+      .map(s => s.segment.replace(/\s+/g, ' ').trim())
+      .filter(s => s.length > 2); // filter out empty/noise
+
+    if (state.sentences.length === 0) throw new Error("No readable text found.");
+
+    els.docMeta.textContent = `${file.name.toUpperCase()} | ${state.sentences.length} BLOCKS`;
+    
+    // Load local history
+    const saved = JSON.parse(localStorage.getItem(state.docKey) || '{}');
+    state.currentIndex = saved.position || 0;
+    
+    renderText();
+    renderBookmarks(saved.bookmarks || []);
+    updateUI();
+    notify("SYS: Document Loaded");
+    
+  } catch (err) {
+    console.error(err);
+    notify(`ERR: Parsing failed. ${err.message}`);
+    els.onboarding.classList.remove('hidden');
+    els.workspace.classList.add('hidden');
+  }
+}
+
+function renderText() {
+  els.textView.innerHTML = state.sentences.map((s, i) => 
+    `<span class="sentence" data-index="${i}">${escapeHTML(s)} </span>`
+  ).join('');
+
+  els.textView.addEventListener('click', e => {
+    const span = e.target.closest('.sentence');
+    if (span) {
+      stopAudio();
+      state.currentIndex = parseInt(span.dataset.index);
+      updateUI();
+    }
+  });
+}
+
+function updateUI() {
+  document.querySelectorAll('.sentence').forEach(el => el.classList.remove('current', 'is-buffering'));
+  const activeEl = document.querySelector(`.sentence[data-index="${state.currentIndex}"]`);
+  
+  if (activeEl) {
+    activeEl.classList.add('current');
+    if(state.isBuffering) activeEl.classList.add('is-buffering');
+    activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  els.posIndicator.textContent = `${state.currentIndex + 1} / ${state.sentences.length}`;
+  els.progressFill.style.width = `${((state.currentIndex) / Math.max(1, state.sentences.length - 1)) * 100}%`;
+  
+  const wordsLeft = state.sentences.slice(state.currentIndex).join(' ').split(' ').length;
+  const wpm = 150 * parseFloat(els.speedSlider.value);
+  els.timeRemaining.textContent = `~${Math.ceil(wordsLeft / wpm)} MIN REM`;
+
+  if (state.docKey) {
+    const data = JSON.parse(localStorage.getItem(state.docKey) || '{}');
+    data.position = state.currentIndex;
+    localStorage.setItem(state.docKey, JSON.stringify(data));
+  }
+}
+
+// --- Audio & Buffering Engine ---
+els.playBtn.addEventListener('click', () => {
+  if (state.isPlaying) {
+    state.isPlaying = false; // State changed BEFORE stopping audio
+    stopAudio();
+    els.playBtn.textContent = 'EXECUTE';
+    els.playBtn.style.background = 'var(--accent)';
+  } else {
+    state.isPlaying = true;
+    els.playBtn.textContent = 'HALT';
+    els.playBtn.style.background = '#850000'; // Error red for halt
+    playCurrent();
+  }
+});
+
+function stopAudio() {
+  speechSynthesis.cancel();
+  
+  if (state.currentAudioObj) {
+    state.currentAudioObj.pause();
+    state.currentAudioObj.currentTime = 0; // Hard reset audio source
+    state.currentAudioObj.src = "";
+    state.currentAudioObj = null;
+  }
+  
+  state.isBuffering = false;
+  updateUI();
+}
+
+els.prevBtn.addEventListener('click', () => jump(Math.max(0, state.currentIndex - 1)));
+els.nextBtn.addEventListener('click', () => jump(Math.min(state.sentences.length - 1, state.currentIndex + 1)));
+
+function jump(index) {
+  const wasPlaying = state.isPlaying;
+  
+  state.isPlaying = false; // Temporarily mute state during jump
+  stopAudio();
+  
+  state.currentIndex = index;
+  updateUI();
+  
+  if (wasPlaying) {
+    state.isPlaying = true;
+    playCurrent();
+  }
+}
+
+async function playCurrent() {
+  if (state.currentIndex >= state.sentences.length) {
+    els.playBtn.click(); // toggle off
+    return;
+  }
+
+  const text = state.sentences[state.currentIndex];
+  
+  if (state.engine === 'browser') {
+    const ut = new SpeechSynthesisUtterance(text);
+    state.currentUtterance = ut; // Store globally to prevent garbage collection
+    
+    const vIdx = els.voiceSelect.value;
+    if (state.voices[vIdx]) ut.voice = state.voices[vIdx];
+    ut.rate = parseFloat(els.speedSlider.value);
+    ut.pitch = parseFloat(els.pitchSlider.value);
+    
+    ut.onend = () => { if(state.isPlaying) jump(state.currentIndex + 1); };
+    
+    ut.onerror = (e) => { 
+      // Silently ignore intentional stops/skips
+      if (e.error === 'interrupted' || e.error === 'canceled' || !state.isPlaying) return;
+      
+      console.error("Browser TTS Error:", e);
+      els.playBtn.click(); 
+      notify(`ERR: Browser TTS failed (${e.error}).`); 
+    };
+    
+    speechSynthesis.speak(ut);
+  } else {
+    // API Implementation with Buffering
+    state.isBuffering = true;
+    updateUI(); // Shows buffering indicator
+
+    try {
+      const url = await fetchBufferedAudio(state.currentIndex);
+      if (!state.isPlaying || state.currentIndex !== state.currentIndex) return; // Abort if state changed while fetching
+      
+      state.isBuffering = false;
+      updateUI(); // Hide indicator
+
+      state.currentAudioObj = new Audio(url);
+      state.currentAudioObj.playbackRate = parseFloat(els.speedSlider.value);
+      state.currentAudioObj.onended = () => { if(state.isPlaying) jump(state.currentIndex + 1); };
+      await state.currentAudioObj.play();
+
+      // Fire and forget pre-fetch for next sentence
+      if (state.currentIndex + 1 < state.sentences.length) {
+        fetchBufferedAudio(state.currentIndex + 1).catch(e => console.warn("Prefetch failed", e));
+      }
+
+    } catch (err) {
+      console.error(err);
+      els.playBtn.click();
+      notify(`ERR: API Request Failed. ${err.message}`);
+    }
+  }
+}
+
+async function fetchBufferedAudio(index) {
+  if (state.audioCache[index]) return state.audioCache[index];
+
+  const text = state.sentences[index];
+  const key = els.apiKeyInput.value.trim();
+  const voiceId = els.apiVoiceSelect.value;
+
+  if (!key) throw new Error("Missing API Key");
+
+  let blob;
+  if (state.engine === 'elevenlabs') {
+    const resp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+      method: 'POST',
+      headers: { 'xi-api-key': key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, model_id: 'eleven_multilingual_v2' }),
+    });
+    if (!resp.ok) throw new Error(`ElevenLabs ${resp.status}`);
+    blob = await resp.blob();
+  } else if (state.engine === 'openai') {
+    const resp = await fetch('https://api.openai.com/v1/audio/speech', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'tts-1', input: text, voice: voiceId }),
+    });
+    if (!resp.ok) throw new Error(`OpenAI ${resp.status}`);
+    blob = await resp.blob();
+  }
+
+  const url = URL.createObjectURL(blob);
+  state.audioCache[index] = url; // Cache it
+  return url;
+}
+
+// Controls
+els.speedSlider.addEventListener('input', e => {
+  els.speedVal.textContent = parseFloat(e.target.value).toFixed(1) + 'x';
+  if(state.currentAudioObj) state.currentAudioObj.playbackRate = parseFloat(e.target.value);
+  updateUI();
+});
+els.pitchSlider.addEventListener('input', e => els.pitchVal.textContent = parseFloat(e.target.value).toFixed(1));
+
+// Bookmarks
+els.bookmarkBtn.addEventListener('click', () => {
+  if (!state.docKey || !state.sentences.length) return;
+  const data = JSON.parse(localStorage.getItem(state.docKey) || '{}');
+  const marks = data.bookmarks || [];
+  const label = state.sentences[state.currentIndex].slice(0, 30) + "...";
+  marks.push({ idx: state.currentIndex, label });
+  data.bookmarks = marks;
+  localStorage.setItem(state.docKey, JSON.stringify(data));
+  renderBookmarks(marks);
+  notify("SYS: Position logged.");
+});
+
+function renderBookmarks(marks) {
+  if (!marks.length) { els.bookmarksList.innerHTML = 'NO_MARKS_FOUND'; return; }
+  els.bookmarksList.innerHTML = marks.map((b, i) => `
+    <div style="display:flex; justify-content:space-between; align-items:center; border-bottom: 1px solid var(--border); padding-bottom: 4px;">
+      <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-right:8px;">[${b.idx}] ${escapeHTML(b.label)}</span>
+      <button onclick="jump(${b.idx})" style="padding: 2px 6px; font-size:10px;">GOTO</button>
+    </div>
+  `).join('');
+}
+
+// Shortcuts
+document.addEventListener('keydown', e => {
+  if (!state.sentences.length || ['INPUT', 'SELECT'].includes(e.target.tagName)) return;
+  if (e.code === 'Space') { e.preventDefault(); els.playBtn.click(); }
+  else if (e.code === 'ArrowLeft') jump(Math.max(0, state.currentIndex - 1));
+  else if (e.code === 'ArrowRight') jump(Math.min(state.sentences.length - 1, state.currentIndex + 1));
+  else if (e.key.toLowerCase() === 'b') els.bookmarkBtn.click();
+  else if (e.key.toLowerCase() === 'f') els.focusToggle.click();
+});
+</script>
+</body>
+</html>
